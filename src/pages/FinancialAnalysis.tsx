@@ -2,17 +2,18 @@ import React, { useState, useMemo } from 'react';
 import { useLiveFarmQuery } from '../hooks/useLiveFarmQuery';
 import { db } from '../lib/db';
 import { useStore } from '../store/useStore';
-import { Wallet, TrendingUp, TrendingDown, Plus, Filter, Info, Settings2, BarChart2, List, Calculator } from 'lucide-react';
+import { Wallet, TrendingUp, TrendingDown, Plus, Filter, Info, Settings2, BarChart2, List, Calculator, ArrowLeftRight } from 'lucide-react';
 import FinancialTransactionModal from '../components/FinancialTransactionModal';
 import { calculateTotalDailyFeedCost } from '../utils/dashboardCalculations';
 import AnimalProfitability from '../components/AnimalProfitability';
 import BreakevenCalculator from '../components/BreakevenCalculator';
+import AnimalTradeHistory from '../components/AnimalTradeHistory';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
 const FinancialAnalysis: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   
-  const [activeTab, setActiveTab] = useState<'ozet' | 'hayvanBazli' | 'breakeven'>('ozet');
+  const [activeTab, setActiveTab] = useState<'ozet' | 'hayvanBazli' | 'breakeven' | 'alisSatis'>('ozet');
   const [selectedProfitAnimalId, setSelectedProfitAnimalId] = useState<string>('');
   const [animalSearchTerm, setAnimalSearchTerm] = useState('');
   const [isAnimalDropdownOpen, setIsAnimalDropdownOpen] = useState(false);
@@ -109,6 +110,13 @@ const FinancialAnalysis: React.FC = () => {
     const hayvanSatisGeliri = filteredSatis.reduce((acc, curr) => acc + (curr.satisFiyati || 0), 0);
     filteredSatis.forEach(h => addToTrend(h.satisTarihi!, 'gelir', h.satisFiyati || 0));
 
+    // 2.5. Hayvan Alış Gideri
+    const filteredAlis = hayvanlar.filter(
+      h => h.satinAlindiMi && (h.alisFiyati || 0) > 0 && isInRange(h.alisTarihi || h.ciftligeGelisTarihi) && isAnimalInGroup(h.id)
+    );
+    const hayvanAlisGideri = filteredAlis.reduce((acc, curr) => acc + (curr.alisFiyati || 0), 0);
+    filteredAlis.forEach(h => addToTrend((h.alisTarihi || h.ciftligeGelisTarihi)!, 'gider', h.alisFiyati || 0));
+
     // 3. Sağlık Gideri
     const filteredSaglik = saglikOlaylari.filter(s => isInRange(s.tarih) && isAnimalInGroup(s.hayvanId));
     let saglikGideri = filteredSaglik.reduce((acc, curr) => acc + (curr.maliyet || 0), 0);
@@ -161,7 +169,7 @@ const FinancialAnalysis: React.FC = () => {
     filteredEk.forEach(e => addToTrend(e.tarih, e.tip === 'Gelir' ? 'gelir' : 'gider', e.miktar));
 
     const toplamGelir = sutGeliri + hayvanSatisGeliri + ekGelir;
-    const toplamGider = saglikGideri + uremeGideri + yemGideri + ekGider;
+    const toplamGider = hayvanAlisGideri + saglikGideri + uremeGideri + yemGideri + ekGider;
     const netKar = toplamGelir - toplamGider;
 
     const trendData = Object.values(trendMap)
@@ -178,6 +186,7 @@ const FinancialAnalysis: React.FC = () => {
       toplamLitre,
       sutGeliri,
       hayvanSatisGeliri,
+      hayvanAlisGideri,
       ekGelir,
       saglikGideri,
       uremeGideri,
@@ -222,10 +231,10 @@ const FinancialAnalysis: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex bg-earth-100 dark:bg-gray-800 p-1 rounded-xl w-full sm:w-fit mt-4">
+      <div className="flex flex-wrap bg-earth-100 dark:bg-gray-800 p-1 rounded-xl w-full sm:w-fit mt-4 gap-1">
         <button
           onClick={() => setActiveTab('ozet')}
-          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-6 py-2.5 rounded-lg font-bold text-sm transition ${
+          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg font-bold text-sm transition ${
             activeTab === 'ozet'
               ? 'bg-white dark:bg-gray-700 text-earth-900 dark:text-white shadow-sm'
               : 'text-earth-600 dark:text-gray-400 hover:bg-white/50 dark:hover:bg-gray-700/50'
@@ -236,7 +245,7 @@ const FinancialAnalysis: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('hayvanBazli')}
-          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-6 py-2.5 rounded-lg font-bold text-sm transition ${
+          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg font-bold text-sm transition ${
             activeTab === 'hayvanBazli'
               ? 'bg-white dark:bg-gray-700 text-earth-900 dark:text-white shadow-sm'
               : 'text-earth-600 dark:text-gray-400 hover:bg-white/50 dark:hover:bg-gray-700/50'
@@ -247,7 +256,7 @@ const FinancialAnalysis: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('breakeven')}
-          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-6 py-2.5 rounded-lg font-bold text-sm transition ${
+          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg font-bold text-sm transition ${
             activeTab === 'breakeven'
               ? 'bg-white dark:bg-gray-700 text-earth-900 dark:text-white shadow-sm'
               : 'text-earth-600 dark:text-gray-400 hover:bg-white/50 dark:hover:bg-gray-700/50'
@@ -255,6 +264,17 @@ const FinancialAnalysis: React.FC = () => {
         >
           <Calculator className="w-4 h-4" />
           <span>Başabaş Noktası</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('alisSatis')}
+          className={`flex-1 sm:flex-none flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg font-bold text-sm transition ${
+            activeTab === 'alisSatis'
+              ? 'bg-white dark:bg-gray-700 text-earth-900 dark:text-white shadow-sm'
+              : 'text-earth-600 dark:text-gray-400 hover:bg-white/50 dark:hover:bg-gray-700/50'
+          }`}
+        >
+          <ArrowLeftRight className="w-4 h-4" />
+          <span>Hayvan Alış-Satış</span>
         </button>
       </div>
 
@@ -427,6 +447,13 @@ const FinancialAnalysis: React.FC = () => {
           <div className="p-4 space-y-4 flex-1">
             <div className="flex justify-between items-center p-3 bg-red-50/50 dark:bg-red-900/20 rounded-xl border border-red-100 dark:border-red-800">
               <div>
+                <h4 className="font-bold text-earth-800 dark:text-gray-200">Hayvan Alışı</h4>
+                <p className="text-xs text-earth-500 dark:text-gray-400">Dışarıdan satın alınan hayvanlar</p>
+              </div>
+              <p className="font-black text-red-600 dark:text-red-400">-{formatMoney(calculations.hayvanAlisGideri)}</p>
+            </div>
+            <div className="flex justify-between items-center p-3 bg-red-50/50 dark:bg-red-900/20 rounded-xl border border-red-100 dark:border-red-800">
+              <div>
                 <h4 className="font-bold text-earth-800 dark:text-gray-200">Yem Maliyeti</h4>
                 <p className="text-xs text-earth-400">Günlük olarak kaydedilen geçmiş maliyetler</p>
               </div>
@@ -559,6 +586,8 @@ const FinancialAnalysis: React.FC = () => {
         </div>
       ) : activeTab === 'breakeven' ? (
         <BreakevenCalculator />
+      ) : activeTab === 'alisSatis' ? (
+        <AnimalTradeHistory />
       ) : null}
 
       {isModalOpen && (

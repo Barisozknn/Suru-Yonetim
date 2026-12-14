@@ -45,6 +45,9 @@ const schema = z.object({
   fotografUrl: z.string().optional(),
   notlar: z.string().optional(),
   kisirlastirildiMi: z.boolean().optional(),
+  satinAlindiMi: z.boolean().optional(),
+  alisFiyati: z.number().or(z.nan()).optional(),
+  alisTarihi: z.string().optional(),
   satisFiyati: z.number().or(z.nan()).optional(),
   satisTarihi: z.string().optional(),
   olumTarihi: z.string().optional(),
@@ -96,6 +99,7 @@ const AnimalForm: React.FC<AnimalFormProps> = ({ initialData, onClose, onSuccess
       durum: 'Aktif',
       grupId: '',
       guncelAgirlikKg: 0,
+      satinAlindiMi: false,
       dogumTarihi: new Date().toISOString().split('T')[0],
       ciftligeGelisTarihi: new Date().toISOString().split('T')[0]
     }
@@ -111,6 +115,8 @@ const AnimalForm: React.FC<AnimalFormProps> = ({ initialData, onClose, onSuccess
   const currentCinsiyet = watch('cinsiyet');
   const currentTur = watch('tur');
   const currentDurum = watch('durum');
+  const currentSatinAlindiMi = watch('satinAlindiMi');
+  const currentCiftligeGelisTarihi = watch('ciftligeGelisTarihi');
   
   const [olumTarihi, setOlumTarihi] = useState(initialData?.olumTarihi || new Date().toISOString().split('T')[0]);
   const [olumNedeniTipi, setOlumNedeniTipi] = useState<'Hastalık' | 'Kaza / Travma' | 'Zehirlenme' | 'Güç Doğum' | 'Yaşlılık' | 'Diğer'>(initialData?.olumNedeniTipi || 'Hastalık');
@@ -167,6 +173,19 @@ const AnimalForm: React.FC<AnimalFormProps> = ({ initialData, onClose, onSuccess
         data.grupId = null as any; // Clear group if dead or sold
       } else if (!data.grupId) {
         data.grupId = null as any;
+      }
+
+      if (data.satinAlindiMi) {
+        if (!data.alisTarihi) {
+          data.alisTarihi = data.ciftligeGelisTarihi || new Date().toISOString().split('T')[0];
+        }
+        if (isNaN(data.alisFiyati as any) || !data.alisFiyati) {
+          data.alisFiyati = 0;
+        }
+      } else {
+        data.satinAlindiMi = false;
+        data.alisFiyati = undefined;
+        data.alisTarihi = undefined;
       }
 
       if (data.durum === 'Satıldı') {
@@ -540,6 +559,57 @@ const AnimalForm: React.FC<AnimalFormProps> = ({ initialData, onClose, onSuccess
                 {...register('ciftligeGelisTarihi')} 
                 className="w-full p-2 border border-earth-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-nature-500 bg-white dark:bg-gray-800"
               />
+            </div>
+
+            <div className="col-span-1 md:col-span-2 pt-1">
+              <label
+                htmlFor="satinAlindiMi"
+                className="inline-flex items-center space-x-2.5 cursor-pointer select-none p-3 rounded-xl border border-earth-200 dark:border-gray-700 bg-earth-50/70 dark:bg-gray-900/40 hover:bg-amber-50/60 dark:hover:bg-amber-900/10 transition w-full"
+              >
+                <input
+                  type="checkbox"
+                  id="satinAlindiMi"
+                  {...register('satinAlindiMi', {
+                    onChange: (e) => {
+                      if (e.target.checked && !watch('alisTarihi')) {
+                        setValue('alisTarihi', currentCiftligeGelisTarihi || new Date().toISOString().split('T')[0]);
+                      }
+                    }
+                  })}
+                  className="w-4 h-4 text-amber-600 border-earth-300 dark:border-gray-600 rounded focus:ring-amber-500"
+                />
+                <div>
+                  <span className="text-sm font-bold text-earth-800 dark:text-gray-200">Dışarıdan Satın Alındı</span>
+                  <p className="text-xs text-earth-500 dark:text-gray-400">Hayvan dışarıdan satın alındıysa alış fiyatı ve tarihini girerek ekonomi analizine dahil edin.</p>
+                </div>
+              </label>
+
+              {currentSatinAlindiMi && (
+                <div className="space-y-4 bg-amber-50 dark:bg-amber-900/15 p-4 rounded-xl border border-amber-200 dark:border-amber-800/40 mt-3">
+                  <h4 className="font-bold text-amber-800 dark:text-amber-400">Satın Alma Bilgileri</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="text-sm font-semibold text-amber-800 dark:text-amber-300">Alış Fiyatı (₺)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="Örn: 85000"
+                        {...register('alisFiyati', { valueAsNumber: true })}
+                        className="w-full p-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-500 bg-white dark:bg-gray-800"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-semibold text-amber-800 dark:text-amber-300">Alış Tarihi</label>
+                      <input
+                        type="date"
+                        {...register('alisTarihi')}
+                        className="w-full p-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-500 bg-white dark:bg-gray-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

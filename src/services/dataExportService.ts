@@ -242,6 +242,11 @@ export const exportData = async (
         financialData.push({ date: new Date(h.satisTarihi!), type: 'Gelir', category: 'Hayvan Satışı', amount: h.satisFiyati || 0 });
       });
 
+      // Hayvan alışı
+      hayvanlar.filter(h => h.satinAlindiMi && (h.alisFiyati || 0) > 0 && (h.alisTarihi || h.ciftligeGelisTarihi)).forEach(h => {
+        financialData.push({ date: new Date((h.alisTarihi || h.ciftligeGelisTarihi)!), type: 'Gider', category: 'Hayvan Alışı', amount: h.alisFiyati || 0 });
+      });
+
       // Üreme gideri
       uremeKayitlari.filter(u => u.maliyet).forEach(u => {
         financialData.push({ date: new Date(u.tarih), type: 'Gider', category: 'Üreme Gideri', amount: u.maliyet! });

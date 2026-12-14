@@ -10,6 +10,7 @@ export interface ProfitabilityResult {
     milkRevenue: number;
     calfRevenue: number;
     meatRevenue: number;
+    purchaseCost: number;
     feedCost: number;
     healthCost: number;
     reproCost: number;
@@ -46,12 +47,18 @@ export function calculateAnimalProfitability(
   );
   const calfRevenue = animalBirths.length * buzagiFiyati;
 
-  // 5. Güncel Et Değeri
+  // 5. Güncel Et Değeri (Satıldıysa gerçek satış geliri, aksi halde tahmini canlı kilo değeri)
   const weightGainKg = hayvan.guncelAgirlikKg || 0;
   const currentTurPrice = canliKiloFiyatlari[hayvan.tur] || 300;
-  const meatRevenue = weightGainKg * currentTurPrice;
+  const meatRevenue =
+    hayvan.durum === 'Satıldı' && typeof hayvan.satisFiyati === 'number' && hayvan.satisFiyati > 0
+      ? hayvan.satisFiyati
+      : weightGainKg * currentTurPrice;
 
   const totalRevenue = milkRevenue + calfRevenue + meatRevenue;
+
+  // 2.5. Hayvan Alış Maliyeti (Dışarıdan satın alındıysa)
+  const purchaseCost = hayvan.satinAlindiMi ? (hayvan.alisFiyati || 0) : 0;
 
   // 3. Ömür Boyu Sağlık ve Üreme (Tohumlama vs.) Maliyetleri
   const animalHealthRecords = saglikOlaylari.filter(
@@ -95,7 +102,7 @@ export function calculateAnimalProfitability(
     feedCost += missingDays * currentDailyFeedCost;
   }
 
-  const totalCost = feedCost + healthCost + reproCost;
+  const totalCost = purchaseCost + feedCost + healthCost + reproCost;
   const netProfit = totalRevenue - totalCost;
   
   // ROI = (Kar / Toplam Maliyet) * 100
@@ -111,6 +118,7 @@ export function calculateAnimalProfitability(
       milkRevenue,
       calfRevenue,
       meatRevenue,
+      purchaseCost,
       feedCost,
       healthCost,
       reproCost,

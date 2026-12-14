@@ -295,6 +295,24 @@ const AnimalDetail: React.FC<AnimalDetailProps> = ({ id, onBack }) => {
                 {hayvan.ciftligeGelisTarihi ? new Date(hayvan.ciftligeGelisTarihi).toLocaleDateString('tr-TR') : '-'}
               </p>
             </div>
+            {hayvan.satinAlindiMi && (
+              <div className="space-y-1 sm:col-span-2 bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-200 dark:border-amber-800/50 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200/80 dark:bg-amber-800/60 text-amber-900 dark:text-amber-200 mb-1">
+                    Dışarıdan Satın Alındı
+                  </span>
+                  <p className="text-sm text-amber-800 dark:text-amber-300 font-medium">
+                    Alış Tarihi: {hayvan.alisTarihi ? new Date(hayvan.alisTarihi).toLocaleDateString('tr-TR') : (hayvan.ciftligeGelisTarihi ? new Date(hayvan.ciftligeGelisTarihi).toLocaleDateString('tr-TR') : '-')}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">Alış Fiyatı</p>
+                  <p className="text-2xl font-black text-amber-900 dark:text-amber-200">
+                    {new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 }).format(hayvan.alisFiyati || 0)}
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="space-y-1 sm:col-span-2 bg-nature-50 dark:bg-nature-900/30 p-4 rounded-xl border border-nature-200 dark:border-nature-800 flex justify-between items-center">
               <label className="text-sm font-bold text-nature-700 dark:text-nature-300 uppercase tracking-wider">Güncel Ağırlık</label>
               <p className="text-3xl font-black text-nature-800 dark:text-nature-200">{hayvan.guncelAgirlikKg} <span className="text-lg font-bold">kg</span></p>

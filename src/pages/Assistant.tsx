@@ -858,6 +858,12 @@ const gatherFarmContext = async (activeCiftlikId: string, akilliUyarilar: any[] 
   const buAySatis = hayvanlar.filter(h => h.durum === 'Satıldı' && isInThisMonth(h.satisTarihi));
   const hayvanSatisGeliri = buAySatis.reduce((acc, curr) => acc + (curr.satisFiyati || 0), 0);
 
+  // 2.5. Hayvan Alış Gideri
+  const buAyAlis = hayvanlar.filter(
+    h => h.satinAlindiMi && (h.alisFiyati || 0) > 0 && isInThisMonth(h.alisTarihi || h.ciftligeGelisTarihi)
+  );
+  const hayvanAlisGideri = buAyAlis.reduce((acc, curr) => acc + (curr.alisFiyati || 0), 0);
+
   // 3. Sağlık Gideri
   const buAySaglik = saglikOlaylari.filter(s => isInThisMonth(s.tarih));
   let saglikGideri = buAySaglik.reduce((acc, curr) => acc + (curr.maliyet || 0), 0);
@@ -883,7 +889,7 @@ const gatherFarmContext = async (activeCiftlikId: string, akilliUyarilar: any[] 
   const ekGider = buAykiFinans.filter(i => i.tip === 'Gider').reduce((sum, i) => sum + i.miktar, 0);
 
   const toplamGelir = sutGeliri + hayvanSatisGeliri + ekGelir;
-  const toplamGider = saglikGideri + uremeGideri + yemGideri + ekGider;
+  const toplamGider = hayvanAlisGideri + saglikGideri + uremeGideri + yemGideri + ekGider;
 
   // Süt Özeti (Son 7 gün)
   const sevenDaysAgo = new Date();
@@ -906,7 +912,15 @@ const gatherFarmContext = async (activeCiftlikId: string, akilliUyarilar: any[] 
       akilliUyarilar,
       finansalOzet_BuAy: {
         toplamGelir_TL: toplamGelir,
+        sutGeliri_TL: sutGeliri,
+        hayvanSatisGeliri_TL: hayvanSatisGeliri,
+        ekGelir_TL: ekGelir,
         toplamGider_TL: toplamGider,
+        hayvanAlisGideri_TL: hayvanAlisGideri,
+        yemGideri_TL: yemGideri,
+        saglikGideri_TL: saglikGideri,
+        uremeGideri_TL: uremeGideri,
+        ekGider_TL: ekGider,
         netDurum_TL: toplamGelir - toplamGider
       },
       sutUretimi_Son7GunLitre: son7GunSut,
@@ -950,6 +964,9 @@ const gatherFarmContext = async (activeCiftlikId: string, akilliUyarilar: any[] 
             babaKupeNo: h.babaKupeNo || 'Bilinmiyor',
             gebeMi: uremeKayitlari.some(u => u.hayvanId === h.id && u.tur === 'Gebelik Kontrolü' && u.durum === 'Gebe') ? 'Evet' : 'Hayır',
             notlar: h.notlar || 'Yok',
+            satinAlindiMi: !!h.satinAlindiMi,
+            alisFiyati_TL: h.satinAlindiMi ? (h.alisFiyati || 0) : 0,
+            alisTarihi: h.satinAlindiMi ? (h.alisTarihi || h.ciftligeGelisTarihi || null) : null,
             son12AyKarlilik_TL: profitData.netProfit,
             roi_Yuzde: profitData.roi
           };
@@ -1815,17 +1832,49 @@ const Assistant: React.FC = () => {
                }
 
             } else if (functionName === "getFinancialSummary") {
-               const ekFinansalIslemler = await db.ekFinansalIslemler.where('ciftlikId').equals(activeCiftlikId).toArray();
+               const [ekFinansalIslemler, hayvanlar] = await Promise.all([
+                 db.ekFinansalIslemler.where('ciftlikId').equals(activeCiftlikId).toArray(),
+                 db.hayvanlar.where('ciftlikId').equals(activeCiftlikId).toArray()
+               ]);
                const baslangic = functionArgs.baslangicTarihi ? new Date(functionArgs.baslangicTarihi) : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+               baslangic.setHours(0, 0, 0, 0);
                const bitis = functionArgs.bitisTarihi ? new Date(functionArgs.bitisTarihi) : new Date();
+               bitis.setHours(23, 59, 59, 999);
+
                const filtered = ekFinansalIslemler.filter(i => { const d = new Date(i.tarih); return d >= baslangic && d <= bitis; });
-               const gelirler = filtered.filter(i => i.tip === 'Gelir');
-               const giderler = filtered.filter(i => i.tip === 'Gider');
-               const toplamGelir = gelirler.reduce((s, i) => s + i.miktar, 0);
-               const toplamGider = giderler.reduce((s, i) => s + i.miktar, 0);
-               const gelirDetay = gelirler.map(i => `  - [${i.id.slice(0,8)}] ${i.tarih} | ${i.kategori}: ${i.miktar} TL | ${i.aciklama || ''}`).join("\n");
-               const giderDetay = giderler.map(i => `  - [${i.id.slice(0,8)}] ${i.tarih} | ${i.kategori}: ${i.miktar} TL | ${i.aciklama || ''}`).join("\n");
-               functionResult = `Finansal Özet (${baslangic.toISOString().split('T')[0]} - ${bitis.toISOString().split('T')[0]}):\n💰 Toplam Gelir: ${toplamGelir.toLocaleString('tr-TR')} TL\n${gelirDetay}\n💸 Toplam Gider: ${toplamGider.toLocaleString('tr-TR')} TL\n${giderDetay}\n📊 Net: ${(toplamGelir - toplamGider).toLocaleString('tr-TR')} TL`;
+               const ekGelirler = filtered.filter(i => i.tip === 'Gelir');
+               const ekGiderler = filtered.filter(i => i.tip === 'Gider');
+
+               const hayvanSatislari = hayvanlar.filter(h => {
+                 if (h.durum !== 'Satıldı' || !h.satisTarihi) return false;
+                 const d = new Date(h.satisTarihi);
+                 return d >= baslangic && d <= bitis;
+               });
+               const hayvanAlislari = hayvanlar.filter(h => {
+                 const tarih = h.alisTarihi || h.ciftligeGelisTarihi;
+                 if (!h.satinAlindiMi || !(h.alisFiyati || 0) || !tarih) return false;
+                 const d = new Date(tarih);
+                 return d >= baslangic && d <= bitis;
+               });
+
+               const toplamGelir =
+                 ekGelirler.reduce((s, i) => s + i.miktar, 0) +
+                 hayvanSatislari.reduce((s, h) => s + (h.satisFiyati || 0), 0);
+               const toplamGider =
+                 ekGiderler.reduce((s, i) => s + i.miktar, 0) +
+                 hayvanAlislari.reduce((s, h) => s + (h.alisFiyati || 0), 0);
+
+               const gelirSatirlari = [
+                 ...ekGelirler.map(i => `  - [${i.id.slice(0,8)}] ${i.tarih} | ${i.kategori}: ${i.miktar.toLocaleString('tr-TR')} TL | ${i.aciklama || ''}`),
+                 ...hayvanSatislari.map(h => `  - ${h.satisTarihi} | Hayvan Satışı (${h.kupeNo} - ${h.tur}): ${(h.satisFiyati || 0).toLocaleString('tr-TR')} TL`)
+               ].join("\n");
+
+               const giderSatirlari = [
+                 ...ekGiderler.map(i => `  - [${i.id.slice(0,8)}] ${i.tarih} | ${i.kategori}: ${i.miktar.toLocaleString('tr-TR')} TL | ${i.aciklama || ''}`),
+                 ...hayvanAlislari.map(h => `  - ${h.alisTarihi || h.ciftligeGelisTarihi} | Hayvan Alışı (${h.kupeNo} - ${h.tur}): ${(h.alisFiyati || 0).toLocaleString('tr-TR')} TL`)
+               ].join("\n");
+
+               functionResult = `Finansal Özet (${baslangic.toISOString().split('T')[0]} - ${bitis.toISOString().split('T')[0]}):\n💰 Toplam Gelir: ${toplamGelir.toLocaleString('tr-TR')} TL\n${gelirSatirlari}\n💸 Toplam Gider: ${toplamGider.toLocaleString('tr-TR')} TL\n${giderSatirlari}\n📊 Net: ${(toplamGelir - toplamGider).toLocaleString('tr-TR')} TL`;
 
             } else if (functionName === "deleteFinancialTransaction") {
                // ID kısmı eşleştirmesi (tam ID veya kısa prefix)

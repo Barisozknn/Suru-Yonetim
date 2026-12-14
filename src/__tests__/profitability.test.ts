@@ -65,4 +65,56 @@ describe('calculateAnimalProfitability', () => {
     // ROI: (6900 / 123700) * 100 = 5.578%
     expect(result.roi).toBeCloseTo(5.578, 2);
   });
+
+  it('should include purchaseCost in totalCost and use actual sale price when sold', () => {
+    const purchasedAnimal: Hayvan = {
+      id: 'animal2',
+      ciftlikId: 'ciftlik1',
+      kupeNo: 'TR999',
+      tur: 'Dana',
+      irk: 'Simmental',
+      dogumTarihi: '2025-01-01',
+      ciftligeGelisTarihi: '2025-06-01',
+      cinsiyet: 'Erkek',
+      durum: 'Satıldı',
+      guncelAgirlikKg: 400,
+      grupId: null,
+      satinAlindiMi: true,
+      alisFiyati: 50000,
+      alisTarihi: '2025-06-01',
+      satisFiyati: 110000,
+      satisTarihi: '2026-01-01'
+    };
+
+    const saglikOlaylari: SaglikOlayi[] = [
+      { id: 's1', hayvanId: 'animal2', ciftlikId: 'ciftlik1', tarih: '2025-07-01', tur: 'Aşı', maliyet: 1000, aciklama: 'Aşı', arinmaSuresiGun: 0 }
+    ];
+
+    const hayvanGunlukYemMaliyetleri: HayvanGunlukYemMaliyeti[] = [
+      { id: 'f1', ciftlikId: 'ciftlik1', hayvanId: 'animal2', tarih: '2025-06-02', maliyet: 9000 }
+    ];
+
+    const result = calculateAnimalProfitability(
+      purchasedAnimal,
+      [],
+      saglikOlaylari,
+      [],
+      [],
+      [],
+      20,
+      10000,
+      { 'Dana': 250 },
+      hayvanGunlukYemMaliyetleri
+    );
+
+    // Revenue uses actual sale price (110000) instead of 400 * 250 = 100000
+    expect(result.details.meatRevenue).toBe(110000);
+    expect(result.totalRevenue).toBe(110000);
+
+    // Costs: 50000 (Purchase) + 9000 (Feed) + 1000 (Health) = 60000
+    expect(result.details.purchaseCost).toBe(50000);
+    expect(result.totalCost).toBe(60000);
+    expect(result.netProfit).toBe(50000);
+    expect(result.roi).toBeCloseTo((50000 / 60000) * 100, 2);
+  });
 });

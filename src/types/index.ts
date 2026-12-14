@@ -18,6 +18,9 @@ export interface Hayvan {
   fotografUrl?: string;
   notlar?: string;
   kisirlastirildiMi?: boolean;
+  satinAlindiMi?: boolean;
+  alisFiyati?: number;
+  alisTarihi?: string;
   satisFiyati?: number;
   satisTarihi?: string;
 }
