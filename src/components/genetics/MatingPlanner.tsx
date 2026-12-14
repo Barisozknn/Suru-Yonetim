@@ -3,6 +3,7 @@ import { useLiveFarmQuery } from '../../hooks/useLiveFarmQuery';
 import { db } from '../../lib/db';
 import { useStore } from '../../store/useStore';
 import { calculateInbreedingCoeff } from '../../utils/geneticScoring';
+import { degerlendirInbreeding, pedigriKalitesiHesapla, suruPedigriOzeti } from '../../utils/matingAnalysis';
 import { Heart, AlertTriangle, Info, Plus } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
@@ -42,8 +43,22 @@ const MatingPlanner: React.FC = () => {
     return calculateInbreedingCoeff(selectedErkekId, selectedDisiId, hayvanlar);
   }, [selectedDisiId, selectedErkekId, isSperma, hayvanlar]);
 
+  // Pedigri veri kalitesi: iki eşten kötü olanı belirler (F bu değerden etkilenir)
+  const pedigriKalite = React.useMemo(() => {
+    if (!selectedDisi || isSperma || !selectedErkekId) return null;
+    const erkek = hayvanlar.find(h => h.id === selectedErkekId);
+    if (!erkek) return null;
+    const a = pedigriKalitesiHesapla(selectedDisi, hayvanlar);
+    const b = pedigriKalitesiHesapla(erkek, hayvanlar);
+    return a.tamlik <= b.tamlik ? a : b;
+  }, [selectedDisi, selectedErkekId, isSperma, hayvanlar]);
+
+  const inbreedingDeg = degerlendirInbreeding(fCoeff, pedigriKalite?.seviye === 'dusuk');
+  const suruOzeti = React.useMemo(() => suruPedigriOzeti(hayvanlar), [hayvanlar]);
+
   const handleSavePlan = async () => {
     if (!selectedDisiId || !selectedErkekId) return;
+    if (!isSperma && inbreedingDeg.seviye === 'yuksek' && !window.confirm('Bu eşleşmede akrabalık yüksek (F ≥ %12,5). Yine de planı kaydetmek istiyor musunuz?')) return;
     if (isGuest) {
       alert('Bu özellik yalnızca kayıtlı kullanıcılara kaydedilir. Lütfen giriş yapın.');
       return;
@@ -78,6 +93,12 @@ const MatingPlanner: React.FC = () => {
         <Heart className="w-5 h-5 flex-shrink-0 mt-0.5" />
         <div>
           <p><strong>Çiftleştirme Planlama:</strong> Sürünüzdeki dişiler ile en uygun boğaları eşleştirerek genetik ilerlemeyi hedefleyin. Akrabalı yetiştirmeden (Inbreeding) kaçınmak için uyarıları dikkate alın.</p>
+          {suruOzeti.hayvanSayisi > 0 && (
+            <p className="text-xs mt-1 opacity-80">
+              Sürü pedigri kalitesi: aktif hayvanların %{Math.round(suruOzeti.ikiEbeveynOrani * 100)}'inde anne ve baba kayıtlı; ortalama 3 nesil tamlığı %{Math.round(suruOzeti.ortalamaTamlik * 100)}.
+              {suruOzeti.seviye === 'dusuk' && ' Akrabalık hesapları bu nedenle eksik kalabilir; anne/baba küpe numaralarını doldurun.'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -168,24 +189,45 @@ const MatingPlanner: React.FC = () => {
             </div>
           </div>
 
-          <div className={`p-4 rounded-xl flex items-start gap-3 border ${fCoeff > 0.0625 ? 'bg-red-50 border-red-200 text-red-800 dark:bg-red-900/30 dark:border-red-800 dark:text-red-200' : 'bg-green-50 border-green-200 text-green-800 dark:bg-green-900/30 dark:border-green-800 dark:text-green-200'}`}>
-            {fCoeff > 0.0625 ? <AlertTriangle className="w-6 h-6 flex-shrink-0" /> : <Info className="w-6 h-6 flex-shrink-0" />}
-            <div>
-              <p className="font-bold">Akrabalık (Inbreeding) Oranı: %{(fCoeff * 100).toFixed(2)}</p>
-              <p className="text-sm mt-1 mb-2">
-                {fCoeff > 0.0625 
-                  ? 'DİKKAT: Bu eşleşme yüksek akrabalık riski taşıyor. Yavrularda genetik kusur veya düşük verim görülme ihtimali yüksektir. Başka bir boğa seçmeniz önerilir.'
-                  : 'Bu eşleşme güvenlidir. İki hayvan arasında yakın bir akrabalık tespit edilmedi.'}
-              </p>
-              
-              {fCoeff >= 0.25 && (
-                <div className="text-xs bg-white/50 dark:bg-black/20 p-2 rounded-lg border border-red-200 dark:border-red-800/50">
-                  <span className="font-bold">Bilgi:</span> Baba-kız veya anne-oğul gibi birinci derece akrabalıkların genetik benzerliği %50'dir. Doğacak yavrunun inbreeding (akrabalı yetiştirme) katsayısı ise bu benzerliğin tam yarısı olan <span className="font-bold">%25</span> olarak hesaplanır.
-                </div>
-              )}
+          {isSperma ? (
+            <div className="p-4 rounded-xl flex items-start gap-3 border bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/30 dark:border-blue-800 dark:text-blue-200">
+              <Info className="w-6 h-6 flex-shrink-0" />
+              <div>
+                <p className="font-bold">Akrabalık hesaplanamadı</p>
+                <p className="text-sm mt-1">
+                  Suni tohumlama boğasının soyu uygulamada kayıtlı olmadığı için yavru akrabalık oranı hesaplanmaz.
+                  Sperma katalogundaki baba/anne soyunu dişinin soyuyla karşılaştırarak ortak ata olup olmadığını kontrol edin.
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className={`p-4 rounded-xl flex items-start gap-3 border ${
+              inbreedingDeg.seviye === 'yuksek'
+                ? 'bg-red-50 border-red-200 text-red-800 dark:bg-red-900/30 dark:border-red-800 dark:text-red-200'
+                : inbreedingDeg.seviye === 'uyari'
+                  ? 'bg-yellow-50 border-yellow-200 text-yellow-800 dark:bg-yellow-900/30 dark:border-yellow-800 dark:text-yellow-200'
+                  : 'bg-green-50 border-green-200 text-green-800 dark:bg-green-900/30 dark:border-green-800 dark:text-green-200'
+            }`}>
+              {inbreedingDeg.seviye !== 'guvenli' ? <AlertTriangle className="w-6 h-6 flex-shrink-0" /> : <Info className="w-6 h-6 flex-shrink-0" />}
+              <div>
+                <p className="font-bold">{inbreedingDeg.baslik} — Yavru akrabalık oranı (F): %{(fCoeff * 100).toFixed(2)}</p>
+                <p className="text-sm mt-1 mb-2">{inbreedingDeg.mesaj}</p>
+                <p className="text-xs opacity-80">
+                  Yavrunun F değeri, anne ve babanın birbiriyle akrabalık katsayısına eşittir. Örnek: baba–kız veya tam kardeş eşleşmesi %25,
+                  yarım kardeş %12,5, kuzenler %6,25. Eşikler: %6,25 uyarı, %12,5 yüksek.
+                </p>
+              </div>
+            </div>
+          )}
 
+          {!isSperma && pedigriKalite && (
+            <div className="text-xs p-3 rounded-lg border border-earth-200 dark:border-gray-600 text-earth-700 dark:text-gray-300">
+              <span className="font-bold">Pedigri veri kalitesi: </span>
+              {pedigriKalite.seviye === 'iyi' ? 'İyi' : pedigriKalite.seviye === 'orta' ? 'Orta' : 'Düşük'}
+              {' '}(eşin soyunda 3 nesil tamlığı %{Math.round(pedigriKalite.tamlik * 100)}).
+              {pedigriKalite.seviye !== 'iyi' && ' Eksik ata kayıtları akrabalığın olduğundan düşük hesaplanmasına yol açabilir.'}
+            </div>
+          )}
           <div className="flex justify-end pt-4 border-t border-earth-100 dark:border-gray-700">
             <button 
               onClick={handleSavePlan}

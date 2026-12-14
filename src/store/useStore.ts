@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { TDIAyar } from '../utils/tdiWeights';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -45,6 +46,8 @@ interface StoreState {
   setBuzagiFiyati: (fiyat: number) => void;
   setCanliKiloFiyatlari: (fiyatlar: Record<string, number>) => void;
   setIsletmeTipi: (tip: 'Süt' | 'Besi' | 'Karma') => void;
+  tdiAyarlari: Record<string, TDIAyar>;
+  setTdiAyar: (ciftlikId: string, ayar: TDIAyar) => void;
 
   // Ration Calculator State
   rationSelectedGrupId: string;
@@ -119,6 +122,7 @@ export const useStore = create<StoreState>()(
         'Öküz': 300
       },
       isletmeTipi: 'Karma',
+      tdiAyarlari: {},
 
       setAramaMetni: (metin) => set({ aramaMetni: metin }),
       setTurFiltresi: (tur) => set({ turFiltresi: tur }),
@@ -127,6 +131,7 @@ export const useStore = create<StoreState>()(
       setBuzagiFiyati: (fiyat) => set({ buzagiFiyati: fiyat }),
       setCanliKiloFiyatlari: (fiyatlar) => set({ canliKiloFiyatlari: fiyatlar }),
       setIsletmeTipi: (tip) => set({ isletmeTipi: tip }),
+      setTdiAyar: (ciftlikId, ayar) => set((s) => ({ tdiAyarlari: { ...s.tdiAyarlari, [ciftlikId]: ayar } })),
 
       // Ration Calculator
       rationSelectedGrupId: '',
@@ -189,6 +194,7 @@ export const useStore = create<StoreState>()(
         buzagiFiyati: state.buzagiFiyati,
         canliKiloFiyatlari: state.canliKiloFiyatlari,
         isletmeTipi: state.isletmeTipi,
+        tdiAyarlari: state.tdiAyarlari,
         rationSelectedGrupId: state.rationSelectedGrupId,
         rationVerimYonu: state.rationVerimYonu,
         rationSutcuDonemi: state.rationSutcuDonemi,

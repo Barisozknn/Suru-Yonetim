@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Network, BarChart2, List, ShieldPlus, Dna, Search } from 'lucide-react';
+import { Network, BarChart2, List, ShieldPlus, Dna, Search, SlidersHorizontal } from 'lucide-react';
 import { useLiveFarmQuery } from '../hooks/useLiveFarmQuery';
 import { db } from '../lib/db';
 import PedigreeTree from '../components/PedigreeTree';
@@ -7,9 +7,10 @@ import BullsCatalog from '../components/genetics/BullsCatalog';
 import GeneticScoreCard from '../components/genetics/GeneticScoreCard';
 import MatingPlanner from '../components/genetics/MatingPlanner';
 import HerdRanking from '../components/genetics/HerdRanking';
+import TDIAyarPaneli from '../components/genetics/TDIAyarPaneli';
 
 const PedigreePage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'soyagaci' | 'profil' | 'siralamalar' | 'boga' | 'ciftlestirme'>('soyagaci');
+  const [activeTab, setActiveTab] = useState<'soyagaci' | 'profil' | 'siralamalar' | 'boga' | 'ciftlestirme' | 'ayar'>('soyagaci');
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -52,6 +53,12 @@ const PedigreePage: React.FC = () => {
           icon={<Dna className="w-4 h-4" />}
           label="Çiftleştirme Planlama"
         />
+        <TabButton
+          active={activeTab === 'ayar'}
+          onClick={() => setActiveTab('ayar')}
+          icon={<SlidersHorizontal className="w-4 h-4" />}
+          label="Seçim Hedefi / Ağırlıklar"
+        />
       </div>
 
       <div className="bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-earth-200 dark:border-gray-700">
@@ -60,6 +67,7 @@ const PedigreePage: React.FC = () => {
         {activeTab === 'siralamalar' && <HerdRanking />}
         {activeTab === 'boga' && <BullsCatalog />}
         {activeTab === 'ciftlestirme' && <MatingPlanner />}
+        {activeTab === 'ayar' && <TDIAyarPaneli />}
       </div>
     </div>
   );
