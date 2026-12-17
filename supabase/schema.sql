@@ -537,5 +537,45 @@ CREATE POLICY "planlanan_ciftlesmeler_all" ON public.planlanan_ciftlesmeler USIN
 ALTER TABLE public.planlanan_ciftlesmeler REPLICA IDENTITY FULL;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.planlanan_ciftlesmeler;
 
+-- =============================================================
+-- AI ASİSTAN GÜNLÜK KOTA VE TOOL TAKİP TABLOLARI
+-- (Detaylı RPC'ler ve backfill için: supabase/migrations/20261217_ai_quota.sql)
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS public.user_ai_access (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    is_active BOOLEAN NOT NULL DEFAULT false,
+    daily_limit INTEGER NOT NULL DEFAULT 20 CHECK (daily_limit > 0),
+    activated_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.ai_daily_usage (
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    usage_date DATE NOT NULL,
+    used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, usage_date)
+);
+
+CREATE TABLE IF NOT EXISTS public.ai_turns (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'awaiting_tool_result' CHECK (status IN ('awaiting_tool_result', 'completed')),
+    expected_tool_call_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tool_round INTEGER NOT NULL DEFAULT 1 CHECK (tool_round >= 1),
+    max_tool_rounds INTEGER NOT NULL DEFAULT 3 CHECK (max_tool_rounds >= 1),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.user_ai_access ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_daily_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_turns ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "user_ai_access_select_own" ON public.user_ai_access FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY "ai_daily_usage_select_own" ON public.ai_daily_usage FOR SELECT USING (auth.uid() = user_id);
+
 
 

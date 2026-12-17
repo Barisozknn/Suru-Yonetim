@@ -1,14 +1,9 @@
 import { db } from '../lib/db';
 import type { GunlukNotu } from '../types';
 import { calculateAgeInDays } from '../utils/calfCalculations';
+import { invokeAiAssistant } from './aiQuotaService';
 
 export const analyzeDiaryNotes = async (notes: GunlukNotu[]) => {
-  const aiApiKey = import.meta.env.VITE_DEEPSEEK_API_KEY || localStorage.getItem('deepseekApiKey');
-  
-  if (!aiApiKey) {
-    throw new Error('Lütfen sisteminize geçerli bir DeepSeek API Anahtarı tanımlayın (.env dosyası veya localStorage üzerinden).');
-  }
-
   if (!notes || notes.length === 0) {
     throw new Error('Analiz edilecek not bulunamadı.');
   }
@@ -26,7 +21,6 @@ export const analyzeDiaryNotes = async (notes: GunlukNotu[]) => {
   let contextInfo = '';
   if (mentionedTags.size > 0) {
     const tagsArray = Array.from(mentionedTags);
-    // Since we don't know exact casing or partial match, we fetch all and filter, or use case-insensitive
     const allAnimals = await db.hayvanlar.toArray();
     
     const matchedAnimals = allAnimals.filter(a => 
@@ -45,34 +39,16 @@ export const analyzeDiaryNotes = async (notes: GunlukNotu[]) => {
 
   const prompt = `Aşağıda çiftlik yöneticisinin günlük notları bulunmaktadır. Lütfen bu notları dikkatlice okuyup bir veteriner ve ziraat mühendisi (sürü yöneticisi) gözüyle profesyonel bir özet ve değerlendirme raporu çıkar. Maddeler halinde önemli olayları vurgula, aralarındaki olası bağlantıları (hastalık, verim düşüşü vb.) tespit et ve gelecek hafta için net bir "Yapılacaklar / Takip Edilecekler" listesi çıkar.\n${contextInfo}\n[NOTLAR]:\n${notes.map(n => `- Tarih: ${n.tarih} | Not: ${n.metin}`).join('\n')}`;
 
-  const apiUrl = 'https://api.deepseek.com/chat/completions';
-  const model = 'deepseek-chat';
-
   try {
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${aiApiKey}`
-      },
-      body: JSON.stringify({
-        model: model,
-        messages: [
-          { role: 'system', content: 'Sen uzman bir sürü yöneticisi ve veteriner hekimsin. Raporlarını her zaman markdown formatında ver ve anlaşılır, uygulanabilir tavsiyeler sun.' },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.7
-      })
+    // Günlük not analizi Edge Function üzerinden çalışır ancak günlük 20 soru kotasından DÜŞMEZ (mode: 'diary_analysis')
+    const data = await invokeAiAssistant({
+      mode: 'diary_analysis',
+      prompt,
     });
 
-    if (!response.ok) {
-      throw new Error(`DeepSeek API Error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return data.choices[0].message.content;
-  } catch (error) {
+    return data.reply || data.message?.content || 'Analiz sonucu alınamadı.';
+  } catch (error: any) {
     console.error("AI Analiz Hatası:", error);
-    throw new Error('DeepSeek analiz servisiyle iletişim kurulamadı. API anahtarınızı kontrol edin.');
+    throw new Error(error?.message || 'Yapay zeka analiz servisiyle iletişim kurulamadı.');
   }
 };

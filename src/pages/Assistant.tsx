@@ -10,6 +10,14 @@ import { useStore } from '../store/useStore';
 import { calculateTotalDailyFeedCost } from '../utils/dashboardCalculations';
 import { calculateAnimalProfitability } from '../utils/profitability';
 import { useAnomalyDetection } from '../hooks/useAnomalyDetection';
+import {
+  AiAssistantError,
+  fetchAiQuotaStatus,
+  invokeAiAssistant,
+  MAX_AI_TOOL_ROUNDS,
+  runAssistantToolLoop,
+  type AiQuotaInfo
+} from '../services/aiQuotaService';
 
 const SAMPLE_QUESTIONS = [
   "Son gelir giderlerim nelerdir?",
@@ -1010,8 +1018,25 @@ const Assistant: React.FC = () => {
 
   const [tempMessages, setTempMessages] = useState<Mesaj[]>([]);
   const [isListening, setIsListening] = useState(false);
+  const [quota, setQuota] = useState<AiQuotaInfo | null>(null);
   const recognitionRef = useRef<any>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAiQuotaStatus().then((status) => {
+      if (!active || !status) return;
+      setQuota(status);
+      if (status.isActive === false) {
+        useStore.getState().setIsAiUnlocked(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isQuotaExhausted = quota !== null && quota.remaining <= 0;
   
   const handleStop = () => {
     if (abortControllerRef.current) {
@@ -1112,6 +1137,10 @@ const Assistant: React.FC = () => {
 
   const handleSend = async (text: string = input) => {
     if (!text.trim()) return;
+    if (isQuotaExhausted) {
+      setError(`Günlük ${quota?.limit ?? 20} soru hakkınız doldu. Haklarınız gece 00:00'da (TSİ) yenilenecektir.`);
+      return;
+    }
 
     const activeCiftlikId = useStore.getState().activeCiftlikId || 'default';
     const userMessage: Mesaj = { role: 'user', content: text, createdAt: Date.now() };
@@ -1150,11 +1179,6 @@ const Assistant: React.FC = () => {
     abortControllerRef.current = new AbortController();
 
     try {
-      const apiKey = import.meta.env.VITE_DEEPSEEK_API_KEY;
-      if (!apiKey) {
-        throw new Error('VITE_DEEPSEEK_API_KEY bulunamadı. Lütfen .env.local dosyasına ekleyin.');
-      }
-
       // Veritabanından tüm farm verisini (gelir/gider dahil) özet olarak topla
       const contextData = await gatherFarmContext(activeCiftlikId, akilliUyarilar);
       
@@ -1168,38 +1192,18 @@ const Assistant: React.FC = () => {
         content: buildContextBlock(contextData)
       };
 
-      let apiMessages: any[] = [systemPrompt, contextPrompt, ...currentMessages.map(m => {
+      const apiMessages: any[] = [systemPrompt, contextPrompt, ...currentMessages.map(m => {
           return { role: m.role, content: m.content || "" };
       }).filter(m => m.role !== 'system')];
 
-      let response = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${apiKey}`
-        },
-        signal: abortControllerRef.current?.signal,
-        body: JSON.stringify({
-          model: "deepseek-chat",
-          messages: apiMessages,
-          temperature: 0.3,
-          tools: ASSISTANT_TOOLS,
-          tool_choice: "auto"
-        }),
-      });
-
-      let data = await response.json();
-
-      if (!response.ok || !data.choices || data.choices.length === 0) {
-        throw new Error(data.error?.message || `API Hatası: ${response.status}`);
-      }
-
-      let responseMessage = data.choices[0].message;
-
-      if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
-        apiMessages.push(responseMessage); // Asistanın fonksiyon çağırma niyetini history'e ekle
-
-        for (const toolCall of responseMessage.tool_calls) {
+      // Backend Edge Function üzerinden çağrı + soru başına max 3 tool turu (toplam 1 hak)
+      const { finalMessage: responseMessage } = await runAssistantToolLoop({
+        initialMessages: apiMessages,
+        tools: ASSISTANT_TOOLS,
+        maxToolRounds: MAX_AI_TOOL_ROUNDS,
+        onQuotaUpdate: (updatedQuota) => setQuota(updatedQuota),
+        invokeFn: (payload) => invokeAiAssistant(payload, abortControllerRef.current?.signal),
+        executeToolCall: async (toolCall) => {
           const functionName = toolCall.function.name;
           const functionArgs = JSON.parse(toolCall.function.arguments);
           let functionResult = "";
@@ -1993,33 +1997,9 @@ const Assistant: React.FC = () => {
           }
           } // closing brace for the 'else {' security check block
 
-          apiMessages.push({
-            tool_call_id: toolCall.id,
-            role: "tool",
-            name: functionName,
-            content: functionResult
-          });
+          return functionResult;
         }
-
-        let secondResponse = await fetch("https://api.deepseek.com/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${apiKey}`
-          },
-          signal: abortControllerRef.current?.signal,
-          body: JSON.stringify({
-            model: "deepseek-chat",
-            messages: apiMessages,
-            temperature: 0.3
-          }),
-        });
-
-        let secondData = await secondResponse.json();
-        if (secondData.choices && secondData.choices.length > 0) {
-           responseMessage = secondData.choices[0].message;
-        }
-      }
+      });
 
       let replyContent = responseMessage.content || "";
       // Kullanıcının görmemesi gereken yapay zeka iç etiketlerini (DSML vb.) temizle
@@ -2044,6 +2024,20 @@ const Assistant: React.FC = () => {
         console.log('API isteği kullanıcı tarafından iptal edildi.');
       } else {
         console.error('Assistant Error:', err);
+        if (err instanceof AiAssistantError) {
+          if (err.quota) {
+            setQuota(err.quota);
+          } else if (err.code === 'DAILY_QUOTA_EXCEEDED') {
+            setQuota((prev) => ({
+              used: prev?.limit ?? 20,
+              limit: prev?.limit ?? 20,
+              remaining: 0,
+            }));
+          }
+          if (err.code === 'AI_NOT_ACTIVATED') {
+            useStore.getState().setIsAiUnlocked(false);
+          }
+        }
         setError(err.message || 'Bir hata oluştu. Lütfen tekrar deneyin.');
       }
     } finally {
@@ -2167,10 +2161,24 @@ const Assistant: React.FC = () => {
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           
           {/* Header Bar */}
-          <div className="px-4 py-3 border-b border-earth-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center justify-between shrink-0">
+          <div className="px-4 py-3 border-b border-earth-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center justify-between gap-2 shrink-0">
             <h2 className="text-base md:text-lg font-bold text-earth-900 dark:text-gray-100 text-center flex-1 md:text-left">
               Sohbet
             </h2>
+            {quota && (
+              <div
+                className={`px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap ${
+                  quota.remaining === 0
+                    ? 'bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                    : quota.remaining <= 5
+                    ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    : 'bg-nature-50 dark:bg-nature-900/30 text-nature-700 dark:text-nature-300 border-nature-200 dark:border-nature-800'
+                }`}
+                title="Günlük AI soru hakkınız gece 00:00'da (TSİ) yenilenir"
+              >
+                Kalan Hak: {quota.remaining} / {quota.limit}
+              </div>
+            )}
             <div className="flex items-center space-x-1.5 md:hidden">
               <button 
                 onClick={() => setIsMobileHistoryOpen(true)}
@@ -2258,8 +2266,9 @@ const Assistant: React.FC = () => {
               {SAMPLE_QUESTIONS.map((q, idx) => (
                 <button 
                   key={idx} 
+                  disabled={isQuotaExhausted || isLoading}
                   onClick={() => handleSend(q)}
-                  className="px-3.5 py-1.5 bg-earth-50 dark:bg-gray-900 text-earth-700 dark:text-gray-300 border border-earth-200 dark:border-gray-700 rounded-full text-xs font-semibold hover:bg-nature-50 dark:hover:bg-nature-900/30 hover:text-nature-700 hover:border-nature-200 transition whitespace-nowrap"
+                  className="px-3.5 py-1.5 bg-earth-50 dark:bg-gray-900 text-earth-700 dark:text-gray-300 border border-earth-200 dark:border-gray-700 rounded-full text-xs font-semibold hover:bg-nature-50 dark:hover:bg-nature-900/30 hover:text-nature-700 hover:border-nature-200 disabled:opacity-40 disabled:cursor-not-allowed transition whitespace-nowrap"
                 >
                   {q}
                 </button>
@@ -2268,7 +2277,12 @@ const Assistant: React.FC = () => {
           )}
 
           {/* Input Form Section */}
-          <div className="p-3 md:p-4 bg-white dark:bg-gray-800 border-t border-earth-200 dark:border-gray-700 flex-shrink-0">
+          <div className="p-3 md:p-4 bg-white dark:bg-gray-800 border-t border-earth-200 dark:border-gray-700 flex-shrink-0 space-y-2">
+            {isQuotaExhausted && (
+              <div className="px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 text-xs font-semibold text-red-700 dark:text-red-300 text-center">
+                Bugünkü {quota?.limit ?? 20} soru hakkınız doldu. Haklarınız gece 00:00'da (TSİ) yenilenecektir.
+              </div>
+            )}
             <form 
               onSubmit={(e) => { e.preventDefault(); handleSend(); }}
               className="relative flex items-center"
@@ -2279,11 +2293,11 @@ const Assistant: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    if (input.trim() && !isLoading) handleSend();
+                    if (input.trim() && !isLoading && !isQuotaExhausted) handleSend();
                   }
                 }}
-                disabled={isLoading}
-                placeholder="Yapay zekaya bir soru sorun..."
+                disabled={isLoading || isQuotaExhausted}
+                placeholder={isQuotaExhausted ? "Günlük soru hakkınız doldu (00:00 TSİ'de yenilenir)" : "Yapay zekaya bir soru sorun..."}
                 rows={1}
                 className="w-full pl-5 pr-[100px] py-3.5 bg-white dark:bg-gray-800 border border-earth-300 dark:border-gray-600 rounded-2xl md:rounded-3xl focus:outline-none focus:ring-2 focus:ring-nature-500 focus:border-nature-500 text-earth-900 dark:text-gray-100 text-sm md:text-base disabled:opacity-50 transition shadow-sm resize-none overflow-y-auto scrollbar-hide min-h-[52px]"
                 style={{ height: 'auto' }}
@@ -2314,7 +2328,7 @@ const Assistant: React.FC = () => {
                 ) : (
                   <button 
                     type="submit" 
-                    disabled={!input.trim()}
+                    disabled={!input.trim() || isQuotaExhausted}
                     className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full disabled:opacity-40 disabled:hover:bg-blue-600 transition shadow-md"
                   >
                     <Send className="w-4.5 h-4.5 md:w-5 md:h-5" />

@@ -30,3 +30,4 @@ dist-ssr
 
 # Supabase local schema notes (not needed in repo)
 supabase.md
+supabase/migrations/20261217_ai_quota.sql

@@ -15,6 +15,7 @@ import Assistant from './pages/Assistant';
 import FarmDiary from './pages/FarmDiary';
 import UpdatePrompt from './components/UpdatePrompt';
 import { requestNotificationPermission } from './utils/notifications';
+import { fetchAiQuotaStatus } from './services/aiQuotaService';
 
 // Page components mapped from previous modals/components
 import AnimalList from './components/AnimalList';
@@ -43,12 +44,21 @@ const AnimalDetailWrapper = () => {
 
 
 function App() {
-  const { setUser, setSession, theme, isAiUnlocked } = useStore();
+  const { setUser, setSession, theme, isAiUnlocked, setIsAiUnlocked } = useStore();
 
   useEffect(() => {
+    const syncAiAccess = async (hasUser: boolean) => {
+      if (!hasUser) return;
+      const status = await fetchAiQuotaStatus();
+      if (status && typeof status.isActive === 'boolean') {
+        setIsAiUnlocked(status.isActive);
+      }
+    };
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setUser(session?.user ?? null);
+      syncAiAccess(Boolean(session?.user));
     });
 
     const {
@@ -56,6 +66,7 @@ function App() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
       setUser(session?.user ?? null);
+      syncAiAccess(Boolean(session?.user));
     });
 
     // Run daily automations
@@ -68,7 +79,7 @@ function App() {
     }
 
     return () => subscription.unsubscribe();
-  }, [setSession, setUser]);
+  }, [setSession, setUser, setIsAiUnlocked]);
 
   useEffect(() => {
     if (theme === 'dark') {

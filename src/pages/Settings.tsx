@@ -1,9 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import DataManagement from '../components/DataManagement';
 import { Trash2, LogOut, CalendarClock, Save, CloudOff, UserX, LogIn, User, Download, Upload, Moon, Sun, Bell, MapPin, LocateFixed, X, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { subscribeToPushNotifications, unsubscribeFromPushNotifications, checkPushSubscription } from '../utils/pushUtils';
 import { supabase } from '../lib/supabase';
+import { fetchAiQuotaStatus, type AiQuotaInfo } from '../services/aiQuotaService';
 import { useStore } from '../store/useStore';
 import { STANDART_IRKLAR } from '../components/AnimalForm';
 
@@ -31,6 +32,18 @@ const Settings: React.FC = () => {
   const [konumError, setKonumError] = useState<string | null>(null);
   const [aiCode, setAiCode] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiQuota, setAiQuota] = useState<AiQuotaInfo | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    fetchAiQuotaStatus().then((status) => {
+      if (!status) return;
+      setAiQuota(status);
+      if (typeof status.isActive === 'boolean') {
+        setIsAiUnlocked(status.isActive);
+      }
+    });
+  }, [user, setIsAiUnlocked]);
 
   React.useEffect(() => {
     checkPushSubscription().then(sub => {
@@ -255,7 +268,9 @@ const Settings: React.FC = () => {
         alert('Doğrulama sırasında bir hata oluştu: ' + error.message);
       } else if (data === true) {
         setIsAiUnlocked(true);
-        alert('AI Asistan ve Gelişmiş Analizler başarıyla aktif edildi.');
+        const status = await fetchAiQuotaStatus();
+        if (status) setAiQuota(status);
+        alert('AI Asistan ve Gelişmiş Analizler başarıyla aktif edildi (Günlük 20 soru hakkı).');
         setAiCode('');
       } else {
         alert('Geçersiz aktivasyon kodu.');
@@ -711,9 +726,16 @@ const Settings: React.FC = () => {
           </p>
 
           {isAiUnlocked ? (
-            <div className="flex items-center space-x-2 text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 p-4 rounded-xl border border-green-200 dark:border-green-800">
-              <Sparkles className="w-5 h-5" />
-              <span className="font-bold">AI Asistan ve Gelişmiş Analizler Aktif</span>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 p-4 rounded-xl border border-green-200 dark:border-green-800">
+              <div className="flex items-center space-x-2">
+                <Sparkles className="w-5 h-5" />
+                <span className="font-bold">AI Asistan ve Gelişmiş Analizler Aktif</span>
+              </div>
+              {aiQuota && (
+                <span className="text-xs font-bold px-3 py-1 rounded-full bg-white dark:bg-gray-800 border border-green-200 dark:border-green-700 text-green-700 dark:text-green-300 w-fit">
+                  Bugün Kalan Soru Hakkı: {aiQuota.remaining} / {aiQuota.limit}
+                </span>
+              )}
             </div>
           ) : (
             <div className="flex flex-col sm:flex-row gap-3">
