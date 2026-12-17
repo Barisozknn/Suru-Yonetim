@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import DataManagement from '../components/DataManagement';
 import { Trash2, LogOut, CalendarClock, Save, CloudOff, UserX, LogIn, User, Download, Upload, Moon, Sun, Bell, MapPin, LocateFixed, X, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { subscribeToPushNotifications, unsubscribeFromPushNotifications, checkPushSubscription } from '../utils/pushUtils';
+import { subscribeToPushNotifications, unsubscribeFromPushNotifications, checkPushSubscription, sendTestPushNotification } from '../utils/pushUtils';
 import { supabase } from '../lib/supabase';
 import { fetchAiQuotaStatus, type AiQuotaInfo } from '../services/aiQuotaService';
 import { useStore } from '../store/useStore';
@@ -28,6 +28,7 @@ const Settings: React.FC = () => {
   const [selectedIrk, setSelectedIrk] = useState<string>('Varsayılan');
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(true);
+  const [testPushLoading, setTestPushLoading] = useState(false);
   const [konumLoading, setKonumLoading] = useState(false);
   const [konumError, setKonumError] = useState<string | null>(null);
   const [aiCode, setAiCode] = useState('');
@@ -66,6 +67,18 @@ const Settings: React.FC = () => {
       }
     }
     setPushLoading(false);
+  };
+
+  const handleSendTestPush = async () => {
+    setTestPushLoading(true);
+    try {
+      const message = await sendTestPushNotification();
+      alert(message);
+    } catch (err: any) {
+      alert('Test bildirimi gönderilemedi: ' + err.message);
+    } finally {
+      setTestPushLoading(false);
+    }
   };
 
   const currentValues = selectedIrk === 'Varsayılan' 
@@ -260,10 +273,15 @@ const Settings: React.FC = () => {
   };
 
   const handleActivateAi = async () => {
-    if (!aiCode) return;
+    if (!user) {
+      alert('AI Asistanı aktive etmek için önce hesabınıza giriş yapmalısınız.');
+      return;
+    }
+    const trimmedCode = aiCode.trim();
+    if (!trimmedCode) return;
     setAiLoading(true);
     try {
-      const { data, error } = await supabase.rpc('verify_ai_activation', { activation_code: aiCode });
+      const { data, error } = await supabase.rpc('verify_ai_activation', { activation_code: trimmedCode });
       if (error) {
         alert('Doğrulama sırasında bir hata oluştu: ' + error.message);
       } else if (data === true) {
@@ -698,18 +716,40 @@ const Settings: React.FC = () => {
             <div>
               <h4 className="font-bold text-earth-900 dark:text-gray-100">Anlık Bildirimler (Push)</h4>
               <p className="text-xs text-earth-500 dark:text-gray-400 mt-1">Sistem uyarılarını cihazınıza gönderir.</p>
-              {useStore.getState().isGuest && (
+              {!user && (
                 <p className="text-xs font-bold text-orange-500 mt-2">Bu özelliği kullanmak için giriş yapmalısınız.</p>
+              )}
+              {user && 'Notification' in window && Notification.permission === 'denied' && (
+                <p className="text-xs font-bold text-red-500 mt-2">
+                  Tarayıcı bildirim izni engellenmiş. Adres çubuğundaki kilit/site ayarlarından bildirim iznini açıp sayfayı yenileyin.
+                </p>
               )}
             </div>
             <button 
               onClick={handlePushToggle}
-              disabled={pushLoading || useStore.getState().isGuest}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${isSubscribed ? 'bg-nature-500' : 'bg-gray-300 dark:bg-gray-600'} ${(pushLoading || useStore.getState().isGuest) ? 'opacity-50 cursor-not-allowed' : ''}`}
+              disabled={pushLoading || !user}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${isSubscribed ? 'bg-nature-500' : 'bg-gray-300 dark:bg-gray-600'} ${(pushLoading || !user) ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
               <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${isSubscribed ? 'translate-x-6' : 'translate-x-1'}`} />
             </button>
           </div>
+
+          {user && isSubscribed && (
+            <div className="flex items-center justify-between flex-wrap gap-3 p-3.5 rounded-xl bg-nature-50/70 dark:bg-nature-900/20 border border-nature-200 dark:border-nature-800/50">
+              <p className="text-xs font-medium text-nature-800 dark:text-nature-300">
+                Anlık bildirim aboneliğiniz aktif. Bağlantıyı doğrulamak için test bildirimi gönderebilirsiniz.
+              </p>
+              <button
+                type="button"
+                onClick={handleSendTestPush}
+                disabled={testPushLoading}
+                className="flex items-center space-x-2 px-4 py-2 bg-nature-600 hover:bg-nature-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition shrink-0"
+              >
+                <Bell className="w-4 h-4" />
+                <span>{testPushLoading ? 'Gönderiliyor...' : 'Test Bildirimi Gönder'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* AI Asistan Aktivasyonu */}
@@ -725,7 +765,21 @@ const Settings: React.FC = () => {
             Yapay zeka destekli çiftlik analizleri ve sohbet asistanını kullanmak için aktivasyon kodunuzu girin.
           </p>
 
-          {isAiUnlocked ? (
+          {!user ? (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-200 dark:border-amber-800/50">
+              <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                Bu özelliği kullanmak için giriş yapmalısınız.
+              </p>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center justify-center space-x-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl transition shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Giriş Yap</span>
+              </button>
+            </div>
+          ) : isAiUnlocked ? (
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 p-4 rounded-xl border border-green-200 dark:border-green-800">
               <div className="flex items-center space-x-2">
                 <Sparkles className="w-5 h-5" />

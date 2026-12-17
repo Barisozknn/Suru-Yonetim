@@ -528,7 +528,7 @@ export const processSyncQueue = async () => {
         recordPayload = mapFunc(recordPayload);
       }
       if (op.action === 'INSERT') {
-        const { error } = await supabase.from(tableName).insert(recordPayload);
+        const { error } = await supabase.from(tableName).upsert(recordPayload, { onConflict: 'id' });
         if (error) throw error;
       } else if (op.action === 'UPDATE') {
         const { error } = await supabase.from(tableName).update(recordPayload).eq('id', op.payload.id);
@@ -583,6 +583,7 @@ const REALTIME_TABLE_CONFIG: Record<string, {
 
 // Aktif realtime kanalı — çift subscribe'u önler
 let _activeRealtimeChannel: ReturnType<typeof supabase.channel> | null = null;
+let _realtimeSubscribePromise: Promise<ReturnType<typeof supabase.channel> | null> | null = null;
 
 /**
  * Supabase Realtime kanalına abone olur.
@@ -598,69 +599,96 @@ export const subscribeToRealtimeChanges = async () => {
     return _activeRealtimeChannel;
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
+  // Eşzamanlı çağrılar (örn. React StrictMode) aynı promise'i beklesin
+  if (_realtimeSubscribePromise) {
+    return _realtimeSubscribePromise;
+  }
 
-  const supabaseTables = Object.keys(REALTIME_TABLE_CONFIG);
+  _realtimeSubscribePromise = (async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return null;
 
-  // Tek bir kanal üzerinden tüm tablolara abone ol
-  const channel = supabase.channel(`realtime-sync-${user.id}`);
+      if (_activeRealtimeChannel) {
+        return _activeRealtimeChannel;
+      }
 
-  // ÖNCE tüm .on() handler'larını ekle, SONRA .subscribe() çağır
-  supabaseTables.forEach((supabaseTable) => {
-    const config = REALTIME_TABLE_CONFIG[supabaseTable];
+      const channelName = `realtime-sync-${user.id}`;
 
-    channel.on(
-      'postgres_changes' as any,
-      {
-        event: '*',
-        schema: 'public',
-        table: supabaseTable,
-        filter: `user_id=eq.${user.id}`,
-      },
-      async (payload: any) => {
-        try {
-          const localTable = db.table(config.localTable);
+      // Aynı isimle daha önce açılmış kanal varsa önce temizle (StrictMode / HMR sonrası)
+      const existingChannel = supabase
+        .getChannels()
+        .find((c) => c.topic === `realtime:${channelName}`);
+      if (existingChannel) {
+        await supabase.removeChannel(existingChannel);
+      }
 
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            const mapped = config.mapFrom(payload.new);
-            await localTable.put(mapped);
+      const supabaseTables = Object.keys(REALTIME_TABLE_CONFIG);
 
-            if (supabaseTable === 'ciftlikler') {
-              const allFarms = await db.ciftlikler.toArray();
-              useStore.getState().setCiftlikler(allFarms);
-            }
-          } else if (payload.eventType === 'DELETE') {
-            const deletedId = payload.old?.id;
-            if (deletedId) {
-              await localTable.delete(deletedId);
+      // Tek bir kanal üzerinden tüm tablolara abone ol
+      const channel = supabase.channel(channelName);
 
-              if (supabaseTable === 'ciftlikler') {
-                const allFarms = await db.ciftlikler.toArray();
-                useStore.getState().setCiftlikler(allFarms);
+      // ÖNCE tüm .on() handler'larını ekle, SONRA .subscribe() çağır
+      supabaseTables.forEach((supabaseTable) => {
+        const config = REALTIME_TABLE_CONFIG[supabaseTable];
+
+        channel.on(
+          'postgres_changes' as any,
+          {
+            event: '*',
+            schema: 'public',
+            table: supabaseTable,
+            filter: `user_id=eq.${user.id}`,
+          },
+          async (payload: any) => {
+            try {
+              const localTable = db.table(config.localTable);
+
+              if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+                const mapped = config.mapFrom(payload.new);
+                await localTable.put(mapped);
+
+                if (supabaseTable === 'ciftlikler') {
+                  const allFarms = await db.ciftlikler.toArray();
+                  useStore.getState().setCiftlikler(allFarms);
+                }
+              } else if (payload.eventType === 'DELETE') {
+                const deletedId = payload.old?.id;
+                if (deletedId) {
+                  await localTable.delete(deletedId);
+
+                  if (supabaseTable === 'ciftlikler') {
+                    const allFarms = await db.ciftlikler.toArray();
+                    useStore.getState().setCiftlikler(allFarms);
+                  }
+                }
               }
+            } catch (err) {
+              console.error(`Realtime sync hatası (${supabaseTable}):`, err);
             }
           }
-        } catch (err) {
-          console.error(`Realtime sync hatası (${supabaseTable}):`, err);
+        );
+      });
+
+      // Tüm handler'lar eklendikten sonra subscribe et
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          console.log('Realtime senkronizasyon aktif ✓');
+        } else if (status === 'CHANNEL_ERROR') {
+          console.warn('Realtime kanal hatası:', status);
+          _activeRealtimeChannel = null; // Bağlantı koptu, tekrar denenebilir
+        } else if (status === 'CLOSED') {
+          _activeRealtimeChannel = null;
         }
-      }
-    );
-  });
+      });
 
-  // Tüm handler'lar eklendikten sonra subscribe et
-  channel.subscribe((status) => {
-    if (status === 'SUBSCRIBED') {
-      console.log('Realtime senkronizasyon aktif ✓');
-    } else if (status === 'CHANNEL_ERROR') {
-      console.warn('Realtime kanal hatası:', status);
-      _activeRealtimeChannel = null; // Bağlantı koptu, tekrar denenebilir
-    } else if (status === 'CLOSED') {
-      _activeRealtimeChannel = null;
+      _activeRealtimeChannel = channel;
+      return channel;
+    } finally {
+      _realtimeSubscribePromise = null;
     }
-  });
+  })();
 
-  _activeRealtimeChannel = channel;
-  return channel;
+  return _realtimeSubscribePromise;
 };
 

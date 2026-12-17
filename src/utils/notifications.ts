@@ -36,7 +36,7 @@ export const sendLocalNotification = (
 
   new Notification(title, {
     body,
-    icon: options?.icon ?? '/icons/pwa-icon.svg',
+    icon: options?.icon ?? '/icons/pwa-192.png',
     tag: options?.tag,
     silent: options?.silent ?? false,
   });

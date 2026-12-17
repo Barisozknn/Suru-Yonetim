@@ -53,9 +53,14 @@ export async function subscribeToPushNotifications() {
 
   const subData = JSON.parse(JSON.stringify(subscription));
 
-  // 5. Save to Supabase
+  // 5. Save to Supabase (önce aynı endpoint varsa temizle -> çift bildirimi önle)
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Oturum açık değil.');
+
+  await supabase
+    .from('push_subscriptions')
+    .delete()
+    .match({ user_id: user.id, endpoint: subData.endpoint });
 
   const { error } = await supabase.from('push_subscriptions').insert({
     user_id: user.id,
@@ -69,6 +74,37 @@ export async function subscribeToPushNotifications() {
   }
 
   return true;
+}
+
+export async function sendTestPushNotification(): Promise<string> {
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new Error('Supabase bağlantı ayarları eksik.');
+  }
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (!accessToken) {
+    throw new Error('Test bildirimi için giriş yapmalısınız.');
+  }
+
+  const response = await fetch(`${supabaseUrl}/functions/v1/daily-push`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+      apikey: supabaseAnonKey,
+    },
+    body: JSON.stringify({ mode: 'test' }),
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.error || `Test bildirimi gönderilemedi (${response.status})`);
+  }
+
+  return data?.message || 'Test bildirimi gönderildi.';
 }
 
 export async function checkPushSubscription() {

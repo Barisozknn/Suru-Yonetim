@@ -1,11 +1,16 @@
 import { db } from '../lib/db';
 import { notifyOverdueVaccines, notifyUpcomingBirths } from './notifications';
 import { syncDailyAnimalFeedCosts } from './dailyFeedCostSync';
+import { useStore } from '../store/useStore';
 
+let isRunningDailyAutomations = false;
 
 export const runDailyAutomations = async () => {
+  if (isRunningDailyAutomations) return;
+  isRunningDailyAutomations = true;
   try {
     const todayStr = new Date().toISOString().split('T')[0];
+    const activeCiftlikId = useStore.getState().activeCiftlikId || undefined;
     
     const hayvanlar = await db.hayvanlar.toArray();
     
@@ -61,7 +66,12 @@ export const runDailyAutomations = async () => {
             // #15 DÜZELTME: Geçmiş günler için 0 yaz (o günün maliyeti bilinmiyor).
             // Sadece bugün için gerçek maliyet kullanılır.
             // Eski davranış: tüm geçmiş günlere bugünkü maliyet yazılırdı — yanıltıcıydı.
-            const payload = { id: newId, tarih: dStr, toplamMaliyet: isToday ? todayCost : 0 };
+            const payload = {
+              id: newId,
+              ...(activeCiftlikId ? { ciftlikId: activeCiftlikId } : {}),
+              tarih: dStr,
+              toplamMaliyet: isToday ? todayCost : 0
+            };
             await db.gunlukYemMaliyetleri.put(payload as any);
             await db.syncQueue.add({ table: 'gunlukYemMaliyetleri', action: 'INSERT', payload, created_at: Date.now() });
           }
@@ -71,7 +81,12 @@ export const runDailyAutomations = async () => {
       const existing = await db.gunlukYemMaliyetleri.where('tarih').equals(todayStr).first();
       if (!existing) {
         const newId = crypto.randomUUID();
-        const payload = { id: newId, tarih: todayStr, toplamMaliyet: todayCost };
+        const payload = {
+          id: newId,
+          ...(activeCiftlikId ? { ciftlikId: activeCiftlikId } : {}),
+          tarih: todayStr,
+          toplamMaliyet: todayCost
+        };
         await db.gunlukYemMaliyetleri.put(payload as any);
         await db.syncQueue.add({ table: 'gunlukYemMaliyetleri', action: 'INSERT', payload, created_at: Date.now() });
       }
@@ -149,5 +164,7 @@ export const runDailyAutomations = async () => {
 
   } catch (err) {
     console.error('Otomasyon hatası:', err);
+  } finally {
+    isRunningDailyAutomations = false;
   }
 };

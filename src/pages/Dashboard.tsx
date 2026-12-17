@@ -101,18 +101,33 @@ const Dashboard: React.FC = () => {
     };
     await db.todos.add(payload);
     await db.syncQueue.add({ table: 'todos', action: 'INSERT', payload, created_at: Date.now() });
+    if (navigator.onLine) {
+      import('../services/syncService').then(({ processSyncQueue }) => processSyncQueue());
+    }
     setNewTodo('');
   };
 
   const toggleTodo = async (id: string, currentStatus: boolean) => {
-    await db.todos.update(id, {
+    const updates = {
       yapildiMi: !currentStatus,
       tamamlanmaTarihi: !currentStatus ? Date.now() : undefined
-    });
+    };
+    await db.todos.update(id, updates);
+    const updatedTodo = await db.todos.get(id);
+    if (updatedTodo) {
+      await db.syncQueue.add({ table: 'todos', action: 'UPDATE', payload: updatedTodo, created_at: Date.now() });
+      if (navigator.onLine) {
+        import('../services/syncService').then(({ processSyncQueue }) => processSyncQueue());
+      }
+    }
   };
 
   const deleteTodo = async (id: string) => {
     await db.todos.delete(id);
+    await db.syncQueue.add({ table: 'todos', action: 'DELETE', payload: { id }, created_at: Date.now() });
+    if (navigator.onLine) {
+      import('../services/syncService').then(({ processSyncQueue }) => processSyncQueue());
+    }
   };
 
   const parseTodoText = (text: string) => {
